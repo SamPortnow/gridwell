@@ -36,7 +36,7 @@ typedef struct GridwellBinaryResult {
 | 3 | `GRIDWELL_ERR_RENDER` | A writer failed, the format name is unknown, or a binary format was passed to `gridwell_render_text` (or a text one to `gridwell_render_binary`) |
 | 4 | `GRIDWELL_ERR_INVALID_ARG` | A required pointer was null, or a string wasn't UTF-8 |
 | 5 | `GRIDWELL_ERR_PANIC` | An internal panic was caught at the boundary (always a gridwell bug; please report it) |
-| 6 | `GRIDWELL_ERR_OPTIONS` | The writer options are invalid: malformed JSON, not an object, an unknown option, a wrong type, or a value out of range |
+| 6 | `GRIDWELL_ERR_OPTIONS` | The writer options are invalid: malformed JSON, not an object, an unknown option, a wrong type, or a value out of range; or a sheet name Excel won't take, or no tables, for `gridwell_render_workbook` |
 
 No Rust panic ever unwinds into C: each function catches panics and reports them as
 `GRIDWELL_ERR_PANIC`.
@@ -67,6 +67,15 @@ GridwellTextResult gridwell_render_text_with_options(
 GridwellBinaryResult gridwell_render_binary_with_options(
     const GridwellTable *table, const char *format, const char *options,
     GridwellError **err);
+
+// Several tables to one Excel workbook, a worksheet each. `names` is null, or has
+// `n` entries, each a C string or null (a null entry is named from its table).
+// Options are the xlsx format's. A bad sheet name, or n of 0, is
+// GRIDWELL_ERR_OPTIONS; a null table is GRIDWELL_ERR_INVALID_ARG. Free the result
+// with gridwell_free_binary_result.
+GridwellBinaryResult gridwell_render_workbook(
+    const GridwellTable *const *tables, const char *const *names, size_t n,
+    const char *options, GridwellError **err);
 
 // Warnings, one message per line ("\n"-separated, no trailing newline): first
 // "[NEWER_IR_VERSION] …" for a table of a newer minor IR version, then what of the

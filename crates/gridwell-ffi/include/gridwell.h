@@ -142,6 +142,34 @@ struct GridwellBinaryResult gridwell_render_binary_with_options(const struct Gri
                                                                 const char *options,
                                                                 struct GridwellError **err);
 
+// Render several tables to one Excel workbook, one worksheet per table in order.
+//
+// `tables` points to `n` table pointers. `names` is null, or points to `n` sheet
+// names, each a null-terminated C string or null; a sheet without a name gets
+// one from its table (its `config.id`, else its title, else `Table` or
+// `Table N`). `options` are the "xlsx" format's, as for
+// `gridwell_render_binary_with_options`, and apply to every sheet.
+//
+// Every table is validated first; the first invalid one fails with
+// `GRIDWELL_ERR_VALIDATE` and nothing is rendered. A sheet name Excel won't take
+// (empty, over 31 characters, one of `: \ / ? * [ ]`, an apostrophe at either
+// end, "History", or the same as another ignoring case), `n` of 0, and bad
+// options fail with `GRIDWELL_ERR_OPTIONS`. A null table, or a null `tables`
+// with `n` above 0, fails with `GRIDWELL_ERR_INVALID_ARG`.
+//
+// # Safety
+// - `tables` must point to `n` valid pointers returned by `gridwell_parse_ir`
+//   (it may be null if `n` is 0).
+// - `names` must be null or point to `n` pointers, each null or a valid
+//   null-terminated C string.
+// - `options` must be null or a valid null-terminated C string.
+// - `err` may be null; if non-null, `*err` is written on failure.
+struct GridwellBinaryResult gridwell_render_workbook(const struct GridwellTable *const *tables,
+                                                     const char *const *names,
+                                                     size_t n,
+                                                     const char *options,
+                                                     struct GridwellError **err);
+
 // What a table's output will lack, one message per line (separated by "\n",
 // no trailing newline): first a `[NEWER_IR_VERSION]` message if the table is a
 // newer minor IR version than this gridwell reads, then an `[IGNORED_VALUE]` or
@@ -189,11 +217,12 @@ void gridwell_free_table(struct GridwellTable *table);
 //   `gridwell_warnings` (unmodified), and must not be freed twice.
 void gridwell_free_text_result(struct GridwellTextResult result);
 
-// Free a binary result returned by `gridwell_render_binary`.
+// Free a binary result returned by `gridwell_render_binary` or
+// `gridwell_render_workbook`.
 //
 // # Safety
-// - `result` must be a value returned by `gridwell_render_binary` (unmodified), and
-//   must not be freed twice.
+// - `result` must be a value returned by one of them (unmodified), and must not be
+//   freed twice.
 void gridwell_free_binary_result(struct GridwellBinaryResult result);
 
 // Free an error returned by any gridwell function.
