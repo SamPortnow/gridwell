@@ -2,7 +2,15 @@
 
 from typing import TYPE_CHECKING, Any
 
-from gridwell._native import InvalidOptionsError, InvalidTableError, Table, formats, parse_ir
+from gridwell._native import (
+    InvalidOptionsError,
+    InvalidTableError,
+    Table,
+    formats,
+    parse_ir,
+    render_workbook,
+    save_workbook,
+)
 
 if TYPE_CHECKING:
     # Loaded lazily at runtime (see `__getattr__`); imported here so type checkers
@@ -15,6 +23,8 @@ __all__ = [
     "Table",
     "formats",
     "parse_ir",
+    "render_workbook",
+    "save_workbook",
     "gt_to_ir",
     "gt_to_dict",
 ]

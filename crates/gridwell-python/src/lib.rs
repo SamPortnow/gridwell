@@ -496,6 +496,94 @@ fn _conformance_check(
         .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+/// The sheets of a workbook: `tables` as a list (or other sequence) of tables,
+/// named for their tables, or as a dict of sheet name to table, in its order.
+/// Each table is anything `Table()` takes.
+fn workbook_sheets(
+    py: Python<'_>,
+    tables: &Bound<'_, PyAny>,
+) -> PyResult<Vec<(Option<String>, Table)>> {
+    let table = |t: &Bound<'_, PyAny>| -> PyResult<Table> {
+        match t.downcast::<PyTable>() {
+            Ok(t) => Ok(t.get().inner.clone()),
+            Err(_) => Ok(PyTable::new(py, t)?.inner),
+        }
+    };
+    if let Ok(dict) = tables.downcast::<PyDict>() {
+        return dict
+            .iter()
+            .map(|(name, t)| Ok((Some(name.extract::<String>()?), table(&t)?)))
+            .collect();
+    }
+    if tables.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "tables must be a list of tables or a dict of sheet name to table, not a str",
+        ));
+    }
+    tables
+        .try_iter()?
+        .map(|t| Ok((None, table(&t?)?)))
+        .collect()
+}
+
+/// Render the sheets to workbook bytes, with the GIL released.
+fn workbook_bytes(
+    py: Python<'_>,
+    tables: &Bound<'_, PyAny>,
+    options: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Vec<u8>> {
+    let sheets = workbook_sheets(py, tables)?;
+    let options = options_json(py, options.map(|d| d.as_any()))?;
+    py.allow_threads(|| {
+        let specs: Vec<_> = sheets
+            .iter()
+            .map(|(name, table)| gridwell_render::WorkbookSheet {
+                table,
+                name: name.as_deref(),
+            })
+            .collect();
+        gridwell_render::render_workbook(&specs, options.as_deref())
+    })
+    .map_err(to_py_err)
+}
+
+/// Render several tables to one Excel workbook, one sheet per table, returning
+/// bytes. `tables` is a list of tables (each sheet named for its table's id or
+/// title, else `Table N`) or a dict of sheet name to table. A table is a
+/// `Table`, or anything `Table()` takes. Writer options (the `xlsx` format's:
+/// base_styles, raw) are keyword arguments and apply to every sheet.
+///
+/// Raises `InvalidTableError` for a table that fails validation, and
+/// `InvalidOptionsError` for an option, or a sheet name, Excel won't take.
+#[pyfunction]
+#[pyo3(signature = (tables, **options))]
+fn render_workbook<'py>(
+    py: Python<'py>,
+    tables: &Bound<'py, PyAny>,
+    options: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let bytes = workbook_bytes(py, tables, options)?;
+    Ok(PyBytes::new(py, &bytes))
+}
+
+/// Render several tables to one Excel workbook (see `render_workbook`) and
+/// write it to `path` (a str or `os.PathLike`), returning `path`. Nothing is
+/// written if rendering fails; `OSError` if the file can't be written.
+#[pyfunction]
+#[pyo3(signature = (path, tables, **options))]
+fn save_workbook<'py>(
+    py: Python<'py>,
+    path: Bound<'py, PyAny>,
+    tables: &Bound<'py, PyAny>,
+    options: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let target: PathBuf = path.extract()?;
+    let bytes = workbook_bytes(py, tables, options)?;
+    py.allow_threads(|| std::fs::write(&target, bytes))
+        .map_err(|e| PyOSError::new_err(format!("cannot write \"{}\": {e}", target.display())))?;
+    Ok(path)
+}
+
 /// The gridwell Python module: fast multi-format table rendering.
 #[pymodule]
 #[pyo3(name = "_native")]
@@ -508,6 +596,8 @@ fn gridwell(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_function(wrap_pyfunction!(parse_ir, m)?)?;
     m.add_function(wrap_pyfunction!(formats, m)?)?;
+    m.add_function(wrap_pyfunction!(render_workbook, m)?)?;
+    m.add_function(wrap_pyfunction!(save_workbook, m)?)?;
     m.add_function(wrap_pyfunction!(_conformance_normalize, m)?)?;
     m.add_function(wrap_pyfunction!(_conformance_check, m)?)?;
     Ok(())
