@@ -283,6 +283,112 @@ pub unsafe extern "C" fn gridwell_render_binary_with_options(
     })
 }
 
+/// Render several tables to one Excel workbook, one worksheet per table in order.
+///
+/// `tables` points to `n` table pointers. `names` is null, or points to `n` sheet
+/// names, each a null-terminated C string or null; a sheet without a name gets
+/// one from its table (its `config.id`, else its title, else `Table` or
+/// `Table N`). `options` are the "xlsx" format's, as for
+/// `gridwell_render_binary_with_options`, and apply to every sheet.
+///
+/// Every table is validated first; the first invalid one fails with
+/// `GRIDWELL_ERR_VALIDATE` and nothing is rendered. A sheet name Excel won't take
+/// (empty, over 31 characters, one of `: \ / ? * [ ]`, an apostrophe at either
+/// end, "History", or the same as another ignoring case), `n` of 0, and bad
+/// options fail with `GRIDWELL_ERR_OPTIONS`. A null table, or a null `tables`
+/// with `n` above 0, fails with `GRIDWELL_ERR_INVALID_ARG`.
+///
+/// # Safety
+/// - `tables` must point to `n` valid pointers returned by `gridwell_parse_ir`
+///   (it may be null if `n` is 0).
+/// - `names` must be null or point to `n` pointers, each null or a valid
+///   null-terminated C string.
+/// - `options` must be null or a valid null-terminated C string.
+/// - `err` may be null; if non-null, `*err` is written on failure.
+#[no_mangle]
+pub unsafe extern "C" fn gridwell_render_workbook(
+    tables: *const *const GridwellTable,
+    names: *const *const c_char,
+    n: usize,
+    options: *const c_char,
+    err: *mut *mut GridwellError,
+) -> GridwellBinaryResult {
+    let failed = || GridwellBinaryResult {
+        data: ptr::null_mut(),
+        len: 0,
+    };
+    guard(err, failed(), || {
+        if tables.is_null() && n > 0 {
+            set_error(err, GRIDWELL_ERR_INVALID_ARG, "tables pointer is null");
+            return failed();
+        }
+        let table_ptrs: &[*const GridwellTable] = if n == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(tables, n) }
+        };
+        let name_ptrs: Option<&[*const c_char]> =
+            (!names.is_null() && n > 0).then(|| unsafe { slice::from_raw_parts(names, n) });
+
+        let mut sheets = Vec::with_capacity(n);
+        for (i, &table) in table_ptrs.iter().enumerate() {
+            if table.is_null() {
+                set_error(
+                    err,
+                    GRIDWELL_ERR_INVALID_ARG,
+                    &format!("table pointer {i} is null"),
+                );
+                return failed();
+            }
+            let name = match name_ptrs.map(|p| p[i]) {
+                Some(p) if !p.is_null() => match unsafe { CStr::from_ptr(p) }.to_str() {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        set_error(
+                            err,
+                            GRIDWELL_ERR_INVALID_ARG,
+                            &format!("sheet name {i} is not UTF-8: {e}"),
+                        );
+                        return failed();
+                    }
+                },
+                _ => None,
+            };
+            sheets.push(gridwell_render::WorkbookSheet {
+                table: unsafe { &(*table).inner },
+                name,
+            });
+        }
+        let options = if options.is_null() {
+            None
+        } else {
+            match unsafe { CStr::from_ptr(options) }.to_str() {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    set_error(
+                        err,
+                        GRIDWELL_ERR_OPTIONS,
+                        &format!("options are not UTF-8: {e}"),
+                    );
+                    return failed();
+                }
+            }
+        };
+        match gridwell_render::render_workbook(&sheets, options) {
+            Ok(bytes) => {
+                let len = bytes.len();
+                // Exactly len bytes; gridwell_free_binary_result rebuilds this box.
+                let data = Box::into_raw(bytes.into_boxed_slice()) as *mut u8;
+                GridwellBinaryResult { data, len }
+            }
+            Err(e) => {
+                set_render_error(err, &e);
+                failed()
+            }
+        }
+    })
+}
+
 // ─── Warnings ───
 
 /// What a table's output will lack, one message per line (separated by "\n",
@@ -414,11 +520,12 @@ pub unsafe extern "C" fn gridwell_free_text_result(result: GridwellTextResult) {
     }
 }
 
-/// Free a binary result returned by `gridwell_render_binary`.
+/// Free a binary result returned by `gridwell_render_binary` or
+/// `gridwell_render_workbook`.
 ///
 /// # Safety
-/// - `result` must be a value returned by `gridwell_render_binary` (unmodified), and
-///   must not be freed twice.
+/// - `result` must be a value returned by one of them (unmodified), and must not be
+///   freed twice.
 #[no_mangle]
 pub unsafe extern "C" fn gridwell_free_binary_result(result: GridwellBinaryResult) {
     if !result.data.is_null() {

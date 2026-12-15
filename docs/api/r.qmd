@@ -121,6 +121,24 @@ pptx_raw <- gw_render_pptx(tbl)
 docx_raw <- gw_render_binary(tbl, "docx")
 ```
 
+## Several Tables in One Workbook
+
+`gw_render_workbook(x, ...)` writes a list of tables to one Excel workbook, one
+worksheet per table, and returns a raw vector. `gw_save_workbook(x, path, ...)` writes
+it to `path` (returned invisibly), and writes nothing if rendering fails. Each element
+of `x` is any table the other functions take, and the names of `x` are the sheet names;
+an element without a name (an empty or `NA` one) is named for its table's `id`, else its
+title, else `Table N`. For one table, pass `list(tbl)`.
+
+```r
+gw_save_workbook(list(Sales = tbl, Regions = tbl), "report.xlsx")
+gw_save_workbook(list(tbl, gt::gt(head(mtcars))), "report.xlsx", base_styles = FALSE)
+```
+
+Every table is validated first, and writer options (the `xlsx` format's) apply to every
+sheet. A sheet name Excel won't take is an error; see [Several tables in one
+workbook](../guide/output-formats.qmd#several-tables-in-one-workbook).
+
 ## Saving to a File
 
 `gw_save()` renders and writes in one call, for every format: the format comes from

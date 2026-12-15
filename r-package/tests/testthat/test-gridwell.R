@@ -533,3 +533,103 @@ test_that("gw_save writes .html as a fragment unless standalone = TRUE", {
     )
     expect_true(grepl(fragment, doc, fixed = TRUE))
 })
+
+# ─── gw_render_workbook and gw_save_workbook ───
+
+# The sheet names of an .xlsx, in order: from readxl when it's installed, else
+# from the zip's xl/workbook.xml.
+sheet_names_of <- function(path) {
+    if (requireNamespace("readxl", quietly = TRUE)) {
+        return(readxl::excel_sheets(path))
+    }
+    dir <- tempfile("gw-xlsx-")
+    on.exit(unlink(dir, recursive = TRUE))
+    utils::unzip(path, files = "xl/workbook.xml", exdir = dir)
+    xml <- paste(readLines(file.path(dir, "xl", "workbook.xml"), warn = FALSE), collapse = "")
+    tags <- regmatches(xml, gregexpr("<sheet [^>]*>", xml))[[1]]
+    sub('.*name="([^"]*)".*', "\\1", tags)
+}
+
+test_that("gw_render_workbook writes one sheet per table, named by the list", {
+    a <- gw_parse_ir(load_fixture("minimal/minimal_1x1.json"))
+    b <- gw_parse_ir(load_fixture("minimal/colspan_basic.json"))
+    bytes <- gw_render_workbook(list(First = a, Second = b))
+    expect_true(is.raw(bytes))
+    expect_equal(bytes[1:4], charToRaw("PK\x03\x04"))
+    path <- file.path(local_dir(), "book.xlsx")
+    writeBin(bytes, path)
+    expect_identical(sheet_names_of(path), c("First", "Second"))
+})
+
+test_that("gw_render_workbook derives names for unnamed and empty-named tables", {
+    a <- gw_parse_ir(load_fixture("minimal/minimal_1x1.json"))
+    b <- gw_parse_ir(load_fixture("minimal/colspan_basic.json"))
+    path <- file.path(local_dir(), "book.xlsx")
+    writeBin(gw_render_workbook(list(a, b)), path)
+    derived <- sheet_names_of(path)
+    expect_length(derived, 2)
+    expect_false(anyDuplicated(tolower(derived)) > 0)
+    writeBin(gw_render_workbook(list(Mine = a, b)), path)
+    expect_identical(sheet_names_of(path), c("Mine", derived[[2]]))
+    writeBin(gw_render_workbook(stats::setNames(list(a, b), c("Mine", NA))), path)
+    expect_identical(sheet_names_of(path), c("Mine", derived[[2]]))
+})
+
+test_that("a workbook of one table is the same bytes as gw_render_xlsx", {
+    tbl <- gw_parse_ir(load_fixture("comprehensive/reference_table.json"))
+    # `gw_render_xlsx()` names its sheet "Table"; a workbook names it after the
+    # table's id or title unless told.
+    expect_identical(gw_render_workbook(list(Table = tbl)), gw_render_xlsx(tbl))
+    expect_identical(
+        gw_render_workbook(list(Table = tbl), base_styles = FALSE),
+        gw_render_xlsx(tbl, base_styles = FALSE)
+    )
+})
+
+test_that("gw_render_workbook is deterministic and takes JSON strings", {
+    json <- load_fixture("minimal/minimal_1x1.json")
+    tbl <- gw_parse_ir(json)
+    expect_identical(
+        gw_render_workbook(list(A = json, B = tbl)),
+        gw_render_workbook(list(A = tbl, B = tbl))
+    )
+})
+
+test_that("gw_render_workbook says what is wrong with its arguments", {
+    tbl <- gw_parse_ir(load_fixture("minimal/minimal_1x1.json"))
+    expect_error(gw_render_workbook(tbl), "list of tables")
+    expect_error(gw_render_workbook(load_fixture("minimal/minimal_1x1.json")), "list of tables")
+    expect_error(gw_render_workbook(list()), "at least one|empty|no tables", ignore.case = TRUE)
+    expect_error(gw_render_workbook(list(`a/b` = tbl)), "a/b.*'/'")
+    expect_error(gw_render_workbook(list(A = tbl, a = tbl)), "two sheets are named")
+    expect_error(gw_render_workbook(list(A = 1)), "Expected a gridwell table")
+    expect_error(gw_render_workbook(list(A = tbl), nope = TRUE), "nope")
+})
+
+test_that("gw_render_workbook refuses invalid IR", {
+    good <- gw_parse_ir(load_fixture("minimal/minimal_1x1.json"))
+    bad_files <- list.files(file.path(fixtures_dir, "invalid"), "\\.json$", full.names = TRUE)
+    skip_if(length(bad_files) == 0, "no invalid fixtures")
+    bad <- gw_parse_ir(paste(readLines(bad_files[[1]], warn = FALSE), collapse = "\n"))
+    skip_if(length(gw_validate(bad)) == 0, "fixture parses as valid")
+    expect_error(gw_render_workbook(list(Good = good, Bad = bad)))
+})
+
+test_that("gw_save_workbook writes the rendered bytes and returns the path invisibly", {
+    a <- gw_parse_ir(load_fixture("minimal/minimal_1x1.json"))
+    b <- gw_parse_ir(load_fixture("minimal/colspan_basic.json"))
+    tables <- list(Alpha = a, Beta = b)
+    path <- file.path(local_dir(), "book.xlsx")
+    expect_invisible(gw_save_workbook(tables, path))
+    expect_identical(gw_save_workbook(tables, path), path)
+    expect_identical(read_file_bytes(path), gw_render_workbook(tables))
+    expect_identical(sheet_names_of(path), c("Alpha", "Beta"))
+})
+
+test_that("gw_save_workbook writes nothing when rendering fails", {
+    tbl <- gw_parse_ir(load_fixture("minimal/minimal_1x1.json"))
+    path <- file.path(local_dir(), "book.xlsx")
+    expect_error(gw_save_workbook(list(`bad/name` = tbl), path))
+    expect_false(file.exists(path))
+    expect_error(gw_save_workbook(list(tbl), ""), "single file path")
+})

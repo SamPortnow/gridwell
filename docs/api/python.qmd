@@ -130,6 +130,29 @@ table.save("table.txt", color=True)     # keep the escapes
 table.save("table.html", standalone=True)  # a full document, not a fragment
 ```
 
+## Several Tables in One Workbook
+
+`gridwell.render_workbook(tables, **options)` writes several tables to one Excel
+workbook, one worksheet per table, and returns the bytes. `gridwell.save_workbook(path,
+tables, **options)` writes them to `path` (a `str` or `os.PathLike`, returned) and
+writes nothing if rendering fails. `tables` is a dict of sheet name to table, or a
+sequence of tables, whose sheets are named for each table's `id`, else its title,
+else `Table N`. A table is a `Table` or anything `Table()` takes (a JSON string, a
+dict, a Great Tables `GT`); a bare string is a `TypeError`, since it would be one
+table, not a list of them.
+
+```python
+import gridwell
+
+gridwell.save_workbook("out/report.xlsx", {"Sales": table, "Regions": table})
+data = gridwell.render_workbook([table, table], base_styles=False)  # names derived
+```
+
+Every table is validated first. The options are the `xlsx` format's and apply to every
+sheet. A sheet name Excel won't take (see [Several tables in one
+workbook](../guide/output-formats.qmd#several-tables-in-one-workbook)) raises
+`InvalidOptionsError`, an invalid table `InvalidTableError`.
+
 ## Serialization
 
 ```python

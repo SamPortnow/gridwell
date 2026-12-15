@@ -48,6 +48,12 @@ rs_render_text <- function(table_ptr, format, options) .Call(wrap__rs_render_tex
 #' @noRd
 rs_render_binary <- function(table_ptr, format, options) .Call(wrap__rs_render_binary, table_ptr, format, options)
 
+#' Render several tables to one Excel workbook, one sheet per table (validates
+#' first). `names` is `NULL` or one string per table; an `NA` or empty name
+#' gives that sheet a derived name.
+#' @noRd
+rs_render_workbook <- function(table_ptrs, names, options) .Call(wrap__rs_render_workbook, table_ptrs, names, options)
+
 #' Render and write to `path` (format inferred from the extension when `format` is
 #' `NULL`); returns the format used.
 #' @noRd

@@ -17,6 +17,8 @@ __all__ = [
     "InvalidOptionsError",
     "parse_ir",
     "formats",
+    "render_workbook",
+    "save_workbook",
     "_conformance_normalize",
     "_conformance_check",
 ]
@@ -216,6 +218,25 @@ def formats() -> list[FormatInfo]:
     "binary"), extension, media_type, experimental (True for a format whose styling
     is best-effort and may change between releases), and options (each option's
     default value)."""
+
+def render_workbook(
+    tables: Sequence[_TableSource] | dict[str, _TableSource], **options: Any
+) -> bytes:
+    """Render several tables to one Excel workbook, one sheet per table, returning
+    bytes. `tables` is a list of tables (each sheet named for its table's id or
+    title, else `Table N`) or a dict of sheet name to table. A table is a
+    `Table`, or anything `Table()` takes. Writer options (the `xlsx` format's:
+    base_styles, raw) are keyword arguments and apply to every sheet.
+
+    Raises `InvalidTableError` for a table that fails validation, and
+    `InvalidOptionsError` for an option, or a sheet name, Excel won't take."""
+
+def save_workbook(
+    path: _PathT, tables: Sequence[_TableSource] | dict[str, _TableSource], **options: Any
+) -> _PathT:
+    """Render several tables to one Excel workbook (see `render_workbook`) and
+    write it to `path` (a str or `os.PathLike`), returning `path`. Nothing is
+    written if rendering fails; `OSError` if the file can't be written."""
 
 def _conformance_normalize(table: Table, tier: str) -> str:
     """The normalized conformance grid of a table, as JSON (`gridwell.conformance`

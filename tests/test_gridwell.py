@@ -184,6 +184,45 @@ def test_render_xlsx():
     assert bare[:4] == b"PK\x03\x04" and bare != data
 
 
+
+def _sheet_names(data: bytes) -> list[str]:
+    import io
+    import zipfile
+
+    workbook = zipfile.ZipFile(io.BytesIO(data)).read("xl/workbook.xml").decode()
+    return re.findall(r'<sheet name="([^"]*)"', workbook)
+
+
+def test_render_workbook():
+    json_str = load_fixture("minimal/minimal_1x1.json")
+    table = gridwell.Table.from_json(json_str)
+    # A one-table workbook is the table's own XLSX.
+    assert gridwell.render_workbook([table]) == table.render_xlsx()
+    # A dict names the sheets, in its order; each value is anything Table() takes.
+    data = gridwell.render_workbook({"Sales": table, "Costs": json_str})
+    assert _sheet_names(data) == ["Sales", "Costs"]
+    assert _sheet_names(gridwell.render_workbook([table, table])) == ["Table 1", "Table 2"]
+    assert gridwell.render_workbook([table, table], base_styles=False) != data
+
+
+def test_render_workbook_errors():
+    table = gridwell.Table.from_json(load_fixture("minimal/minimal_1x1.json"))
+    with pytest.raises(gridwell.InvalidOptionsError, match="'/'"):
+        gridwell.render_workbook({"a/b": table})
+    with pytest.raises(gridwell.InvalidOptionsError):
+        gridwell.render_workbook([])
+    with pytest.raises(gridwell.InvalidTableError):
+        gridwell.render_workbook([table, load_fixture("invalid/duplicate_id.json")])
+    with pytest.raises(TypeError):
+        gridwell.render_workbook(load_fixture("minimal/minimal_1x1.json"))
+
+
+def test_save_workbook(tmp_path):
+    table = gridwell.Table.from_json(load_fixture("minimal/minimal_1x1.json"))
+    path = tmp_path / "book.xlsx"
+    assert gridwell.save_workbook(path, {"One": table, "Two": table}) == path
+    assert _sheet_names(path.read_bytes()) == ["One", "Two"]
+
 def test_render_pptx():
     json_str = load_fixture("minimal/minimal_1x1.json")
     table = gridwell.Table.from_json(json_str)
