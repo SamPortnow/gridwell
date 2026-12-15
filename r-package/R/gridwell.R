@@ -204,6 +204,66 @@ gw_render_binary <- function(x, format, options = NULL) {
     rs_render_binary(gw_ptr(x), format, gw_options_json(options))
 }
 
+# The tables of a workbook as pointers, and their sheet names (`NULL` if none were
+# given, else one string per table, empty for a derived name).
+gw_workbook_args <- function(x) {
+    if (inherits(x, c("gw_table", "gt_tbl", "json")) || !is.list(x)) {
+        stop(
+            "`x` must be a list of tables, one per sheet; for one table, use `list(x)`.",
+            call. = FALSE
+        )
+    }
+    names <- names(x)
+    if (!is.null(names)) {
+        names[is.na(names)] <- ""
+        names <- enc2utf8(names)
+    }
+    list(ptrs = unname(lapply(x, gw_ptr)), names = names)
+}
+
+#' Render several tables to one Excel workbook.
+#'
+#' Each table is a worksheet, in order. A table's sheet name is, in order of
+#' preference, its name in `x`, its `config.id`, the plain text of its first
+#' title line, then `Table` (for one sheet) or `Table N`. A derived name is made
+#' valid for Excel (at most 31 characters, none of the characters `:`, `\`, `/`,
+#' `?`, `*`, `[` and `]`, and unique ignoring case); a name you give in `x` is an
+#' error if Excel won't take it.
+#'
+#' Every table is validated first, and options apply to every sheet. One table
+#' named `Table` gives the same bytes as [gw_render_xlsx()].
+#'
+#' @param x A list of tables, each a `gw_table` from [gw_parse_ir()], a gt table,
+#'   or table IR as a JSON string (see [as_gw_table()]). Names of the list are the
+#'   sheet names; an empty name gives that sheet a derived one.
+#' @param ... Writer options for the `xlsx` format as named arguments (see
+#'   [gw_formats()]).
+#' @return `gw_render_workbook()`: a raw vector containing the file bytes.
+#' @examples
+#' \dontrun{
+#' gw_render_workbook(list(cars = gt::gt(head(mtcars)), tbl))
+#' gw_save_workbook(list(Cars = tbl_a, Trees = tbl_b), "book.xlsx")
+#' }
+#' @export
+gw_render_workbook <- function(x, ...) {
+    args <- gw_workbook_args(x)
+    rs_render_workbook(args$ptrs, args$names, gw_options_json(list(...)))
+}
+
+#' @rdname gw_render_workbook
+#' @param path The `.xlsx` file to write. Nothing is written if any table, sheet
+#'   name or option is invalid.
+#' @return `gw_save_workbook()`: `path`, invisibly.
+#' @export
+gw_save_workbook <- function(x, path, ...) {
+    if (!is.character(path) || length(path) != 1 || is.na(path) || !nzchar(path)) {
+        stop("`path` must be a single file path.", call. = FALSE)
+    }
+    bytes <- gw_render_workbook(x, ...)
+    writeBin(bytes, enc2utf8(path.expand(path)))
+    invisible(path)
+}
+
 #' Render a table and write it to a file.
 #'
 #' One call for every format: the format comes from the file extension, and the

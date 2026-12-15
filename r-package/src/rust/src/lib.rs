@@ -4,7 +4,7 @@
 use extendr_api::prelude::*;
 use gridwell_ir::Table;
 use gridwell_render::conformance::{self, Tier};
-use gridwell_render::{RenderError, REGISTRY};
+use gridwell_render::{RenderError, WorkbookSheet, REGISTRY};
 
 fn table_from(ptr: &Robj) -> ExternalPtr<Table> {
     ptr.try_into().unwrap_or_else(|_| {
@@ -138,6 +138,40 @@ fn rs_render_binary(table_ptr: Robj, format: &str, options: Robj) -> Raw {
     }
 }
 
+/// Render several tables to one Excel workbook, one sheet per table (validates
+/// first). `names` is `NULL` or one string per table; an `NA` or empty name
+/// gives that sheet a derived name.
+/// @noRd
+#[extendr]
+fn rs_render_workbook(table_ptrs: List, names: Robj, options: Robj) -> Raw {
+    let tables: Vec<ExternalPtr<Table>> =
+        table_ptrs.values().map(|ptr| table_from(&ptr)).collect();
+    let names: Vec<Option<String>> = if names.is_null() {
+        vec![None; tables.len()]
+    } else {
+        match names.as_str_vector() {
+            Some(v) if v.len() == tables.len() => v
+                .into_iter()
+                .map(|n| (!n.is_empty() && n != <&str>::na()).then(|| n.to_string()))
+                .collect(),
+            _ => throw_r_error("`names` must be NULL or one string per table"),
+        }
+    };
+    let sheets: Vec<WorkbookSheet> = tables
+        .iter()
+        .zip(&names)
+        .map(|(table, name)| WorkbookSheet {
+            table,
+            name: name.as_deref(),
+        })
+        .collect();
+    let options = options_from(&options);
+    match gridwell_render::render_workbook(&sheets, options.as_deref()) {
+        Ok(bytes) => Raw::from_bytes(&bytes),
+        Err(e) => throw_r_error(&e.to_string()),
+    }
+}
+
 /// Render and write to `path` (format inferred from the extension when `format` is
 /// `NULL`); returns the format used.
 /// @noRd
@@ -254,6 +288,7 @@ extendr_module! {
     fn rs_to_json;
     fn rs_render_text;
     fn rs_render_binary;
+    fn rs_render_workbook;
     fn rs_save;
     fn rs_formats;
     fn rs_conformance_normalize;
